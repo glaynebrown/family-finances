@@ -502,15 +502,34 @@ function viewHome() {
   ${newYearCard()}
   ${prompt && prompt.banner ? `<a class="card setup-link setup-banner" href="#/setup/${prompt.kind}"><span class="grow"><b>${prompt.kind === 'start' ? 'Start' : 'Plan'} ${D.name(prompt.ym)}</b><span class="small muted">${prompt.kind === 'plan' ? 'Budgets, bills and paychecks for next month' : `Close out ${D.name(D.addMonths(prompt.ym, -1))} and move your extra to savings`}</span></span><i>›</i></a>` : ''}
   ${overviewOn() ? `<div class="seg page-toggle" role="tablist">${[['overview', 'Overview'], ['budgets', 'Budgets']].map(([k, l]) => `<button role="tab" aria-selected="${S.page === k}" class="${S.page === k ? 'on' : ''}" data-act="page" data-v="${k}">${l}</button>`).join('')}</div>` : ''}
-  ${overviewOn() && S.page === 'overview' ? billsSections() : `
+  ${overviewOn() && S.page === 'overview' ? billsSections() + homeNoteHtml() : `
   <div class="spend-sum">
     <div><b>${money(c.budgetsLeft)}</b> <span class="muted">left to spend</span> <span class="muted small">/ ${money(totalB)}</span></div>
     ${['import', 'both'].includes(H().trackMode) ? `<div class="small muted">${(H().imports || {}).through ? `${H().trackMode === 'both' ? 'Last import through' : 'Updated through'} ${D.niceDay(H().imports.through)}` : 'No imports yet'}</div>` : ''}
   </div>
   <section class="cats">${c.cats.map(catCard).join('')}</section>
   ${unexpLine(c.unexp, M)}
-  ${uncatCard(c.spent)}`}`;
+  ${uncatCard(c.spent)}
+  ${homeNoteHtml()}`}`;
 }
+
+// Notes (Settings → Features, off unless turned on): one shared note at the bottom
+// of the $ page. It isn't tied to a month -- it stays until someone changes it.
+// H.homeNote = { text, by, byName, t }.
+function homeNoteHtml() {
+  if (!feat('notes')) return '';
+  const n = H().homeNote || {};
+  if (!n.text && !S.noteOpen) return `<div class="home-note-add"><button class="linkish small muted" data-act="note-add">+ Add a note</button></div>`;
+  const lines = String(n.text || '').split('\n').length;
+  return `<section class="card home-note"><h2>Notes</h2>
+    <textarea id="home-note" data-ch="home-note" rows="${Math.max(2, lines)}" placeholder="Anything you want to remember here…" aria-label="Notes">${esc(n.text || '')}</textarea>
+    ${n.text && n.t ? `<div class="small muted">${esc(n.byName || '')}${n.byName ? ' · ' : ''}${new Date(n.t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</div>` : ''}</section>`;
+}
+function growNote(el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; }
+// Opened "+ Add a note" but left it empty: back to the link.
+document.addEventListener('focusout', e => {
+  if (e.target.id === 'home-note' && !e.target.value.trim() && !(H().homeNote || {}).text && S.noteOpen) { S.noteOpen = false; setTimeout(() => render(), 0); }
+});
 
 // Tap Savings/Excess: move money between savings and checking (S.xfer = { dir, amt }).
 function xferHtml() {
@@ -2970,6 +2989,7 @@ function viewSettingsSetup() {
     ${[['buckets', 'Savings buckets', 'Give every savings dollar a job: buckets with goals, a % of each month’s extra, and spending history. Shows on the Year tab.'],
       ['overview', 'Overview page', 'Checking, bills and the live Savings/Excess on the $ page. Turn off to keep the $ page to just Budgets.'],
       ['payInChecking', 'Paychecks land in checking', 'For paychecks that go straight into this checking account during the month (they’re for next month). Check each one off on Overview when it arrives so it’s set aside.'],
+      ['notes', 'Notes on the $ page', 'One shared note at the bottom of the $ page. It stays from month to month until you change it.'],
       ['habits', 'Habits page', 'No-spend days, streaks and habit trackers. Turn off to make the first tab Breakdown (where your money went, plus search).']].map(([k, l, d]) => {
       const on = onByDefault(k);
       return `<div class="line feature"><span><b>${l}</b><span class="small muted">${d}</span></span><button class="switch ${on ? 'on' : ''}" data-act="feature" data-k="${k}" role="switch" aria-checked="${on}" aria-label="${l}"><i></i></button></div>`;
@@ -3543,6 +3563,7 @@ const acts = {
     if (!(await ask('Remove this person’s income line?', 'Remove'))) return;
     await B.setH([[['earners'], list.filter(e => e.id !== el.dataset.id)]]);
   },
+  'note-add': () => { S.noteOpen = true; render(true); const t = $('#home-note'); if (t) t.focus(); },
   feature: async el => {
     const k = el.dataset.k;
     const on = !onByDefault(k);
@@ -4082,6 +4103,12 @@ const changes = {
     await B.setH([[['rules'], rules]]);
   },
   cover: el => coverInput(el),
+  'home-note': async el => {
+    const text = el.value.replace(/\s+$/, '');
+    if (text === ((H().homeNote || {}).text || '')) return;
+    S.noteOpen = false;
+    await B.setH([[['homeNote'], text ? { text, by: me(), byName: myName(), t: Date.now() } : B.DEL]]);
+  },
   // Left blank: put back what it was.
   'p-item': el => { planItemInput(el); const o = (S.plan[el.dataset.kind] || []).find(x => x.id === el.dataset.id); if (o && !el.value.trim()) el.value = el.dataset.f === 'name' ? o.name : o.amount; },
   alloc: el => { S.alloc.amt[el.dataset.id] = Math.abs(num(el.value) || 0); redrawAlloc(); },
@@ -4134,6 +4161,7 @@ document.addEventListener('input', e => {
   }
   if (e.target.matches('[data-ch="cover"]') && S.cover) coverInput(e.target);
   if (e.target.matches('[data-ch="p-item"]')) planItemInput(e.target);
+  if (e.target.id === 'home-note') growNote(e.target);
   if (e.target.id === 'pq') {
     S.pq = e.target.value.trim();
     refreshSearch();
