@@ -656,6 +656,7 @@ svg.ci { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; strok
 .rule + .rule { border-top: 1px solid var(--line); }
 .home-note textarea { width: 100%; min-height: 3.2em; resize: none; overflow: hidden; border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 16px; line-height: 1.45; color: inherit; }
 .home-note textarea:focus { outline: none; }
+.home-note { border: 1.5px solid var(--accent); }
 .home-note h2 { margin-bottom: 4px; }
 .home-note-add { text-align: center; margin: 0 0 4px; }
 .note-break { display: flex; justify-content: center; gap: 14px; margin: 28px 0 16px; color: rgba(var(--ink-rgb), .3); font-size: .8rem; line-height: 1; }
