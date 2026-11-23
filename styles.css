@@ -657,7 +657,10 @@ svg.ci { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; strok
 .home-note textarea { width: 100%; min-height: 3.2em; resize: none; overflow: hidden; border: 0; background: transparent; padding: 4px 0; font: inherit; font-size: 16px; line-height: 1.45; color: inherit; }
 .home-note textarea:focus { outline: none; }
 .home-note h2 { margin-bottom: 4px; }
-.home-note-add { text-align: center; margin: 8px 0 4px; }
+.home-note-add { text-align: center; margin: 0 0 4px; }
+.note-break { display: flex; justify-content: center; gap: 14px; margin: 28px 0 16px; color: rgba(var(--ink-rgb), .3); font-size: .8rem; line-height: 1; }
+body.has-wall .note-break { width: fit-content; margin-inline: auto; background: var(--card); padding: 6px 14px; border-radius: 10px; color: rgba(var(--ink-rgb), .45); }
+body.has-wall .home-note-add .linkish { background: var(--card); padding: 4px 12px; border-radius: 10px; }
 .plan-item { gap: 8px; }
 .plain-in { border: 0; border-bottom: 1px dashed rgba(var(--ink-rgb), .35); border-radius: 0; background: transparent; padding: 4px 0; font: inherit; color: inherit; min-width: 0; }
 .plain-in:focus { outline: none; border-bottom: 1px solid currentColor; }

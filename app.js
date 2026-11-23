@@ -519,9 +519,11 @@ function viewHome() {
 function homeNoteHtml() {
   if (!feat('notes')) return '';
   const n = H().homeNote || {};
-  if (!n.text && !S.noteOpen) return `<div class="home-note-add"><button class="linkish small muted" data-act="note-add">+ Add a note</button></div>`;
+  // Set apart from the cards above by a quiet "✱ ✱ ✱" break.
+  const brk = '<div class="note-break" aria-hidden="true"><span>✱</span><span>✱</span><span>✱</span></div>';
+  if (!n.text && !S.noteOpen) return `${brk}<div class="home-note-add"><button class="linkish small muted" data-act="note-add">+ Add a note</button></div>`;
   const lines = String(n.text || '').split('\n').length;
-  return `<section class="card home-note"><h2>Notes</h2>
+  return `${brk}<section class="card home-note"><h2>Notes</h2>
     <textarea id="home-note" data-ch="home-note" rows="${Math.max(2, lines)}" placeholder="Anything you want to remember here…" aria-label="Notes">${esc(n.text || '')}</textarea>
     ${n.text && n.t ? `<div class="small muted">${esc(n.byName || '')}${n.byName ? ' · ' : ''}${new Date(n.t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</div>` : ''}</section>`;
 }
