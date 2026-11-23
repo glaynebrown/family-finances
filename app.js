@@ -900,7 +900,17 @@ function openPlan(ym) {
     <label class="field"><span class="label">Note</span><input id="p-note" value="${esc(p.note || '')}"></label>
     <div class="row end sheet-foot"><button class="btn" data-act="p-save">Save</button></div>`);
 }
-const planListHtml = kind => S.plan[kind].map(o => `<div class="line"><span>${esc(o.name)}</span><span><b>${money(o.amount)}</b> <button class="x small" data-act="p-del" data-kind="${kind}" data-id="${esc(o.id)}">×</button></span></div>`).join('') || '<p class="muted small">None</p>';
+// Each line's name and amount are tap-to-edit (saved with the sheet's Save button).
+const planListHtml = kind => S.plan[kind].map(o => `<div class="line plan-item"><input class="plain-in" data-ch="p-item" data-kind="${kind}" data-id="${esc(o.id)}" data-f="name" value="${esc(o.name)}" aria-label="Name">
+  <span class="plain-amt"><span>$</span><input class="plain-in" data-ch="p-item" data-kind="${kind}" data-id="${esc(o.id)}" data-f="amount" inputmode="decimal" value="${esc(o.amount)}" aria-label="Amount for ${esc(o.name)}"></span>
+  <button class="x small" data-act="p-del" data-kind="${kind}" data-id="${esc(o.id)}" aria-label="Remove">×</button></div>`).join('') || '<p class="muted small">None</p>';
+// Typing in one: kept in the draft as you go.
+function planItemInput(el) {
+  const o = S.plan && (S.plan[el.dataset.kind] || []).find(x => x.id === el.dataset.id);
+  if (!o) return;
+  if (el.dataset.f === 'name') { const v = el.value.trim(); if (v) o.name = v; }
+  else { const v = num(el.value); if (v !== null) o.amount = v; }
+}
 
 function planAdd(kind, nameSel, amtSel) {
   const name = $(nameSel).value.trim();
@@ -4072,6 +4082,8 @@ const changes = {
     await B.setH([[['rules'], rules]]);
   },
   cover: el => coverInput(el),
+  // Left blank: put back what it was.
+  'p-item': el => { planItemInput(el); const o = (S.plan[el.dataset.kind] || []).find(x => x.id === el.dataset.id); if (o && !el.value.trim()) el.value = el.dataset.f === 'name' ? o.name : o.amount; },
   alloc: el => { S.alloc.amt[el.dataset.id] = Math.abs(num(el.value) || 0); redrawAlloc(); },
   'alloc-one': el => {
     if (!el.value) return;
@@ -4121,6 +4133,7 @@ document.addEventListener('input', e => {
     if (btn) { btn.textContent = allocSaveLabel(); btn.disabled = S.alloc.amount < 0 && Math.abs(allocLeft()) > 0.004; }
   }
   if (e.target.matches('[data-ch="cover"]') && S.cover) coverInput(e.target);
+  if (e.target.matches('[data-ch="p-item"]')) planItemInput(e.target);
   if (e.target.id === 'pq') {
     S.pq = e.target.value.trim();
     refreshSearch();

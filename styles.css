@@ -654,6 +654,12 @@ svg.ci { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; strok
 .unexp-line .unexp-name .small { font-weight: 400; }
 .unexp-line .unexp-amt { white-space: nowrap; flex: none; }
 .rule + .rule { border-top: 1px solid var(--line); }
+.plan-item { gap: 8px; }
+.plain-in { border: 0; border-bottom: 1px dashed rgba(var(--ink-rgb), .35); border-radius: 0; background: transparent; padding: 4px 0; font: inherit; color: inherit; min-width: 0; }
+.plain-in:focus { outline: none; border-bottom: 1px solid currentColor; }
+.plan-item > .plain-in { flex: 1 1 auto; }
+.plain-amt { display: flex; align-items: baseline; gap: 1px; font-weight: 700; flex: none; }
+.plain-amt .plain-in { width: 76px; text-align: left; font-weight: 700; }
 .cover-foot { display: flex; flex-direction: column; align-items: stretch; }
 .cover-foot .linkish { text-align: center; align-self: center; }
 .rule-match { display: flex; flex-direction: column; gap: 4px; padding: 0 0 8px; }
