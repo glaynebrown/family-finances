@@ -81,12 +81,38 @@ const Imp = (() => {
     'healthcare/medical': { ask: true, tags: ['Medical'] },
   };
 
-  const findRule = (rules, key) => {
-    if (rules[key]) return rules[key];
-    const k = Object.keys(rules).find(r => key.startsWith(r + ' '));
-    return k ? rules[k] : null;
+  // A store's brand, without the store number or town: "Wal-Mart #1828 Glen Allen VA"
+  // -> "walmart", "Food Lion 1234 Richmond" -> "foodlion". Letters only, no spaces.
+  const squash = s => String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^a-z&]/g, '');
+  const ALIASES = [[/^wm\s*supercenter\b/i, 'Walmart'], [/^wal[\s-]*mart\b/i, 'Walmart']];
+  function brandOf(name) {
+    let n = prettyName(String(name || '')).replace(/^adjustment - cr\s*/i, '').replace(/^payment to\s*/i, '');
+    for (const [re, to] of ALIASES) n = n.replace(re, to);
+    // Everything before the first store number ("#1828", "00012345", "800-925-6278").
+    const cut = n.split(/\s+/).findIndex((w, i) => i > 0 && /\d|^#/.test(w));
+    const words = (cut > 0 ? n.split(/\s+/).slice(0, cut) : n.split(/\s+/)).map(w => w.replace(/#.*$/, '').replace(/\.com$/i, '')).filter(Boolean);
+    // No number to cut at: drop a trailing state ("Stafford VA") and the town before it.
+    if (cut <= 0 && words.length > 2 && /^[A-Z]{2}$/.test(words[words.length - 1])) words.splice(-2);
+    return squash(words.slice(0, 3).join(' '));
+  }
+  // Store rules (a category, or ask each time) match by brand, so one Walmart rule
+  // covers every Walmart. rule.match = the brand (editable in Settings); older rules
+  // use the brand of the name they were saved with. Bills, shares, transfers and
+  // skips still need the exact store key (a transfer's account digits matter).
+  const brandRule = r => r && (r.action === 'cat' || r.action === 'ask');
+  const brandKeyOf = (rules, desc) => {
+    const b = squash(ALIASES.reduce((n, [re, to]) => n.replace(re, to), prettyName(desc).replace(/^payment to\s*/i, '')));
+    let best = null, len = 0;
+    for (const [k, r] of Object.entries(rules)) {
+      if (!brandRule(r)) continue;
+      const m = squash(r.match) || brandOf(r.name || k);
+      if (m.length >= 3 && b.startsWith(m) && m.length > len) { best = k; len = m.length; }
+    }
+    return best;
   };
-  const ruleKeyFor = (rules, key) => (rules[key] ? key : Object.keys(rules).find(r => key.startsWith(r + ' ')) || key);
+  const exactKey = (rules, key) => (rules[key] ? key : Object.keys(rules).find(r => key.startsWith(r + ' ')) || null);
+  const ruleKeyFor = (rules, key, desc) => exactKey(rules, key) || (desc && !/^transfer (to|from)/i.test(desc) ? brandKeyOf(rules, desc) : null) || key;
+  const findRule = (rules, key, desc) => { const k = ruleKeyFor(rules, key, desc); return rules[k] || null; };
 
   // Matches one of the automatic bills? "Payment to State Farm" matches the
   // State Farm bill by name alone; a plain store name ("Amazon") also has to be
@@ -184,7 +210,7 @@ const Imp = (() => {
       // Cash pulled from checking: it's spending, but only you know what it was for.
       const atm = !rec.credit && (/atm/i.test(rec.group) || /\batm\b|withdrawal/i.test(rec.desc));
       const row = {
-        i, key, ruleKey: ruleKeyFor(rules, rkey), name: prettyName(rec.desc) || rec.desc, date: rec.date, post: rec.post,
+        i, key, ruleKey: ruleKeyFor(rules, rkey, rec.desc), name: prettyName(rec.desc) || rec.desc, date: rec.date, post: rec.post,
         amount: isRefund ? -rec.amount : rec.amount, bankCat: rec.bankCat,
         kind: isBuy ? 'buy' : isRefund ? 'refund' : 'transfer', status: 'review', cat: '', tags: [], ask: false,
         reason: '', splits: null, remember: false, venmo,
@@ -195,7 +221,7 @@ const Imp = (() => {
       // isn't a transfer, refund or Venmo. Asked once, then remembered.
       const deposit = rec.credit && !isRefund && !/transfer (from|to)/i.test(rec.desc) && (/deposit|ach credit|direct dep/i.test(rec.group) || /^deposit\b/i.test(rec.desc));
       if (deposit && (H.features || {}).payInChecking) {
-        const pr = findRule(rules, rkey);
+        const pr = findRule(rules, rkey, rec.desc);
         row.payCandidate = true;
         row.amount = rec.amount;
         row.backGuess = (backGuess(months, rec) || {}).id || '';
@@ -209,7 +235,7 @@ const Imp = (() => {
       // income items within 10%? Otherwise it's offered as new Additional income.
       const moneyIn = rec.credit && !isRefund && !venmo && !/^transfer$/i.test(rec.group) && !/transfer (from|to)/i.test(rec.desc);
       if (moneyIn) {
-        const pr = findRule(rules, rkey);
+        const pr = findRule(rules, rkey, rec.desc);
         if (pr && pr.action === 'skip') { row.status = 'skip'; row.cat = 'skip'; row.reason = 'Skipped by your rule'; return row; }
         row.incomeAsk = true;
         row.amount = rec.amount;
@@ -239,8 +265,12 @@ const Imp = (() => {
         }
       }
       // Bill payments (card or ACH) are skipped but remembered, so the bill shows as paid.
-      const rule0 = findRule(rules, rkey);
-      const ruleBill = rule0 && rule0.action === 'bill' && (H.bills || []).find(b => b.id === rule0.billId);
+      const rule0 = findRule(rules, rkey, rec.desc);
+      // A bill rule only counts when the amount matches that bill (rent is $1,700 to
+      // Demaris; other amounts to her still ask). The amount comes from Settings → Bills.
+      const ruleBill0 = rule0 && rule0.action === 'bill' && (H.bills || []).find(b => b.id === rule0.billId);
+      const ruleAmt = ruleBill0 && Calc.billCharge(months[D.ymOf(rec.date)], ruleBill0, D.ymOf(rec.date));
+      const ruleBill = ruleBill0 && Math.abs(ruleAmt - rec.amount) <= Math.max(0.5, ruleAmt * 0.02) ? ruleBill0 : null;
       const bill0 = !rec.credit && (ruleBill || (!(rule0 && rule0.action === 'cat') && billFor(H, rec)));
       const ym = D.ymOf(rec.date);
       const askBill = (guess, reason) => {
@@ -310,5 +340,5 @@ const Imp = (() => {
     return { rows, from: dates[0], through: dates[dates.length - 1] };
   }
 
-  return { classify, keyOf };
+  return { classify, keyOf, brandOf, squash };
 })();

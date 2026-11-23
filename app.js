@@ -332,8 +332,19 @@ window.addEventListener('hashchange', e => {
 
 /* ---------- Home ---------- */
 
+// What the card shows after "/": the month's budget before any of it was moved to
+// another category (Cover it) or freed up (lowering what's left). c.budget is what's
+// still spendable, so the math elsewhere doesn't change.
+function catGiven(c, M) {
+  const given = round2(((M || {}).covers || []).filter(x => x.from === c.id).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+  const trim = round2(Number(((M || {}).trims || {})[c.id]) || 0);
+  return { given, trim, shown: round2(c.budget + given + trim) };
+}
 function catCard(c) {
-  const pct = c.budget > 0 ? Math.min(100, (c.used / c.budget) * 100) : (c.used > 0 ? 100 : 0);
+  const M = S.months[homeYm()] || {};
+  const { trim, shown } = catGiven(c, M);
+  // One solid bar: everything that's gone -- spent, moved to another category, or freed up.
+  const pct = shown > 0 ? Math.min(100, ((shown - Math.max(0, c.left)) / shown) * 100) : (c.used > 0 ? 100 : 0);
   // Tapping the amount left changes this month's budget for the category; the icon
   // lists this month's purchases; anywhere else logs one (or lists them, in import mode).
   const right = c.over
@@ -342,11 +353,12 @@ function catCard(c) {
   const tapAct = H().trackMode === 'import' ? 'cat-list' : 'log';
   // Covers this month: "Covered $45 from Home" on the one that went over,
   // "$45 went to Food" on the one it came from. Tap × to undo.
-  const covers = ((S.months[homeYm()] || {}).covers || []).filter(x => x.to === c.id || x.from === c.id);
+  const covers = (M.covers || []).filter(x => x.to === c.id || x.from === c.id);
   const nameOf = id => (catById(id) || {}).name || 'an old category';
-  const notes = covers.map(x => `<div class="small muted cover-note">${x.to === c.id ? `Covered ${money(x.amount)} from ${esc(nameOf(x.from))}` : `${money(x.amount)} went to ${esc(nameOf(x.to))}`} <button class="linkish small" data-act="cover-undo" data-id="${esc(x.id)}" aria-label="Undo">undo</button></div>`).join('');
+  const notes = covers.map(x => `<div class="small muted cover-note">${x.to === c.id ? `Covered ${money(x.amount)} from ${esc(nameOf(x.from))}` : `${money(x.amount)} went to ${esc(nameOf(x.to))}`} <button class="linkish small" data-act="cover-undo" data-id="${esc(x.id)}" aria-label="Undo">undo</button></div>`).join('')
+    + (trim > 0.004 ? `<div class="small muted cover-note">${money(trim)} freed up <button class="linkish small" data-act="trim-undo" data-cat="${esc(c.id)}" aria-label="Undo">undo</button></div>` : '');
   return `<div class="cat card ${c.over ? 'over' : ''}" role="button" tabindex="0" data-act="${tapAct}" data-cat="${esc(c.id)}">
-    <div class="row between"><span class="cat-name"><button class="cat-icon-btn" data-act="cat-list" data-cat="${esc(c.id)}" aria-label="${esc(c.name)} purchases this month">${catBadge(c.id, 30)}</button>${esc(c.name)}</span><span>${right} <span class="muted small of">/ <button class="val-edit small-edit" data-act="budget-edit" data-cat="${esc(c.id)}" aria-label="Change ${esc(c.name)}'s budget this month">${money(c.budget)}</button></span></span></div>
+    <div class="row between"><span class="cat-name"><button class="cat-icon-btn" data-act="cat-list" data-cat="${esc(c.id)}" aria-label="${esc(c.name)} purchases this month">${catBadge(c.id, 30)}</button>${esc(c.name)}</span><span>${right} <span class="muted small of">/ <button class="val-edit small-edit" data-act="budget-edit" data-cat="${esc(c.id)}" aria-label="Change ${esc(c.name)}'s budget this month">${money(shown)}</button></span></span></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
     ${c.over ? `<div class="cover-row"><button class="btn ghost small" data-act="cover" data-cat="${esc(c.id)}">Cover it ›</button></div>` : ''}${notes}
   </div>`;
@@ -365,10 +377,25 @@ function openCover(catId) {
   S.sheet = 'cover';
   openSheet(coverHtml());
 }
+// Unexpected: what's not covered yet (from savings or a category).
+function unexpNeed() {
+  const ym = homeYm();
+  const M = S.months[ym] || {};
+  const total = Calc.spent(S.purchases, ym).list.filter(p => p.cat === 'unexp').reduce((a, p) => a + p.part, 0);
+  const covered = [...(M.unexpCovers || []), ...(M.covers || []).filter(x => x.to === 'unexp')].reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  return Math.max(0, round2(total - covered));
+}
+function openUnexp() {
+  const need = unexpNeed();
+  // Starts with the whole amount from savings; tap a category to take it from there instead.
+  S.cover = { cat: 'unexp', need, amt: need ? { _sav: need } : {} };
+  S.sheet = 'unexp';
+  openSheet(coverHtml());
+}
 function coverTotal() { return round2(Object.values(S.cover.amt).reduce((a, v) => a + (Number(v) || 0), 0)); }
 function coverBad() {
   const cats = coverCats();
-  return Object.entries(S.cover.amt).some(([id, v]) => v > ((cats.find(x => x.id === id) || {}).left || 0) + 0.004) || coverTotal() > S.cover.need + 0.004;
+  return Object.entries(S.cover.amt).some(([id, v]) => id !== '_sav' && v > ((cats.find(x => x.id === id) || {}).left || 0) + 0.004) || coverTotal() > S.cover.need + 0.004;
 }
 function coverSumHtml() {
   const left = round2(S.cover.need - coverTotal());
@@ -378,25 +405,69 @@ function coverSumHtml() {
 }
 function coverSaveLabel() {
   const t = coverTotal();
-  return t <= 0.004 ? 'Cover' : t < S.cover.need - 0.004 ? `Cover ${money(t)} (rest from Savings/Excess)` : `Cover ${money(t)}`;
+  return t <= 0.004 ? 'Cover' : `Cover ${money(t)}`;
 }
 function coverHtml() {
   const C = S.cover;
+  const un = C.cat === 'unexp';
   const c = catById(C.cat);
   const others = coverCats().filter(x => x.id !== C.cat && x.left > 0.004);
+  const row = (id, label, sub) => `<div class="line alloc-line"><button class="linkish cover-pick" data-act="cover-fill" data-id="${esc(id)}">${label} <span class="small muted">${sub}</span></button>
+      <input class="mini" data-ch="cover" data-id="${esc(id)}" inputmode="decimal" placeholder="$" value="${C.amt[id] ? C.amt[id] : ''}"></div>`;
+  const rows = others.map(x => row(x.id, catLabel(x), `${money(x.left)} left`)).join('')
+    + (un ? row('_sav', '🏦 Savings', `${money(Number((H().savings || {}).actual) || 0)} in savings`) : '');
+  const foot = (others.length || un) && C.need > 0.004 ? `<div class="sheet-foot cover-foot">
+      <button class="btn full" id="cover-save" data-act="cover-save" ${coverTotal() <= 0.004 || coverBad() ? 'disabled' : ''}>${coverSaveLabel()}</button>
+      <button class="linkish small" data-act="close">Leave it — comes out of Savings/Excess</button></div>`
+    : `<div class="sheet-foot cover-foot"><button class="linkish small" data-act="close">${C.need > 0.004 ? 'Leave it — comes out of Savings/Excess' : 'Done'}</button></div>`;
+  if (un) {
+    const ym = homeYm();
+    const M = S.months[ym] || {};
+    const list = Calc.spent(S.purchases, ym).list.filter(p => p.cat === 'unexp');
+    const total = round2(list.reduce((a, p) => a + p.part, 0));
+    const backs = M.back || [];
+    const done = (M.unexpCovers || []).map(x => { const b = backs.find(y => y.id === x.backId); return `<div class="line small"><span>✓ Covered ${money(x.amount)} from savings${b && b.received ? ' · moved' : ' · move it to checking'}</span>${b && b.received ? '' : `<button class="linkish small" data-act="unexp-undo" data-id="${esc(x.id)}">undo</button>`}</div>`; }).join('')
+      + (M.covers || []).filter(x => x.to === 'unexp').map(x => `<div class="line small"><span>✓ Covered ${money(x.amount)} from ${esc((catById(x.from) || {}).name || 'an old category')}</span><button class="linkish small" data-act="cover-undo" data-id="${esc(x.id)}">undo</button></div>`).join('');
+    return `<div class="sheet-head alloc-head"><h2 class="cat-name">${catBadge('unexp', 30)}Unexpected</h2><button class="x" data-act="close" aria-label="Close">×</button>
+        ${C.need > 0.004 ? `<div id="cover-sum" class="alloc-pin">${coverSumHtml()}</div>` : ''}</div>
+      <div class="cat-spent"><b>${money(total)}</b><span class="small muted">${D.name(ym)} · outside your budgets, taken from this month’s savings/excess</span></div>
+      ${list.map(p => purchaseRow(p)).join('')}
+      ${done}
+      ${C.need > 0.004 ? `<div class="field"><span class="label">Cover ${money(C.need)}</span>
+        <p class="small muted">From what's left in a category, from savings, or some of each. Tap a name to fill it in.</p></div>
+        ${rows}
+        <p class="small muted">The savings part lowers Savings now and adds “From savings” to Additional income. Move that money to checking in your bank app — the next import checks it off.</p>` : ''}
+      ${foot}`;
+  }
   return `<div class="sheet-head alloc-head"><h2>Cover ${money(C.need)}</h2><button class="x" data-act="close" aria-label="Close">×</button>
       <div id="cover-sum" class="alloc-pin">${coverSumHtml()}</div></div>
     <p class="small muted">${esc(c ? c.name : '')} went over. Take it from what's left in another category — just for ${D.name(homeYm())}. Tap a name to fill it in.</p>
-    ${others.length ? others.map(x => `<div class="line alloc-line"><button class="linkish cover-pick" data-act="cover-fill" data-id="${esc(x.id)}">${catLabel(x)} <span class="small muted">${money(x.left)} left</span></button>
-      <input class="mini" data-ch="cover" data-id="${esc(x.id)}" inputmode="decimal" placeholder="$" value="${C.amt[x.id] ? C.amt[x.id] : ''}"></div>`).join('')
-      : '<p class="muted">No other category has money left this month, so this comes out of Savings/Excess.</p>'}
-    <div class="row between sheet-foot"><button class="linkish small" data-act="close">Leave it — comes out of Savings/Excess</button>
-      ${others.length ? `<button class="btn" id="cover-save" data-act="cover-save" ${coverTotal() <= 0.004 || coverBad() ? 'disabled' : ''}>${coverSaveLabel()}</button>` : ''}</div>`;
+    ${others.length ? rows : '<p class="muted">No other category has money left this month, so this comes out of Savings/Excess.</p>'}
+    ${foot}`;
 }
 function redrawCover() { const y = $('#sheet').scrollTop; $('#sheet').innerHTML = coverHtml(); $('#sheet').scrollTop = y; }
 function refreshCoverSum() {
   const sum = $('#cover-sum'); if (sum) sum.innerHTML = coverSumHtml();
   const btn = $('#cover-save'); if (btn) { btn.textContent = coverSaveLabel(); btn.disabled = coverTotal() <= 0.004 || coverBad(); }
+}
+// Unexpected: savings takes whatever the categories don't.
+function coverSavRest() {
+  const C = S.cover;
+  if (!C || C.cat !== 'unexp') return;
+  const cats = round2(Object.entries(C.amt).filter(([k]) => k !== '_sav').reduce((a, [, v]) => a + (Number(v) || 0), 0));
+  const rest = Math.max(0, round2(C.need - cats));
+  if (rest > 0.004) C.amt._sav = rest; else delete C.amt._sav;
+}
+function coverInput(el) {
+  const C = S.cover;
+  if (!C) return;
+  C.amt[el.dataset.id] = Math.abs(num(el.value) || 0);
+  if (el.dataset.id !== '_sav') {
+    coverSavRest();
+    const sv = $('#sheet [data-ch="cover"][data-id="_sav"]');
+    if (sv && sv !== el) sv.value = C.amt._sav || '';
+  }
+  refreshCoverSum();
 }
 
 function purchaseRow(p, showPart = true) {
@@ -466,28 +537,10 @@ function openXfer() {
 // Unexpected-but-necessary spending: outside the budgets, out of this month's extra.
 function unexpLine(total, M) {
   if (!(total > 0.004)) return '';
-  const covered = ((M || {}).unexpCovers || []).reduce((a, x) => a + (Number(x.amount) || 0), 0);
+  const covered = [...((M || {}).unexpCovers || []), ...((M || {}).covers || []).filter(x => x.to === 'unexp')].reduce((a, x) => a + (Number(x.amount) || 0), 0);
   return `<button class="card unexp-line" data-act="unexp-open"><span class="unexp-top"><span class="cat-name">${catBadge('unexp', 26)}<span class="unexp-name">Unexpected <span class="small muted">· from savings/excess</span></span></span><b class="unexp-amt">${money(total)}</b><i>›</i></span>
-    ${covered ? `<span class="small muted unexp-sub">${money(covered)} covered from savings</span>` : ''}</button>`;
+    ${covered ? `<span class="small muted unexp-sub">${money(covered)} covered</span>` : ''}</button>`;
 }
-function unexpSheetHtml() {
-  const ym = homeYm();
-  const M = S.months[ym] || {};
-  const list = Calc.spent(S.purchases, ym).list.filter(p => p.cat === 'unexp');
-  const total = round2(list.reduce((a, p) => a + p.part, 0));
-  const covers = M.unexpCovers || [];
-  const covered = round2(covers.reduce((a, x) => a + (Number(x.amount) || 0), 0));
-  const left = Math.max(0, round2(total - covered));
-  const backs = M.back || [];
-  return `<div class="sheet-head"><h2 class="cat-name">${catBadge('unexp', 30)}Unexpected</h2><button class="x" data-act="close" aria-label="Close">×</button></div>
-    <div class="cat-spent"><b>${money(total)}</b><span class="small muted">${D.name(ym)} · outside your budgets, taken from this month’s savings/excess</span></div>
-    ${list.map(p => purchaseRow(p)).join('')}
-    ${covers.map(x => { const b = backs.find(y => y.id === x.backId); return `<div class="line small"><span>✓ Covered ${money(x.amount)} from savings${b && b.received ? ' · moved' : ' · move it to checking'}</span>${b && b.received ? '' : `<button class="linkish small" data-act="unexp-undo" data-id="${esc(x.id)}">undo</button>`}</div>`; }).join('')}
-    ${left ? `<div class="field"><span class="label">Cover from savings</span>
-      <div class="edit-row cover-row-un"><span class="amount move-amt"><span>$</span><input id="unexp-amt" inputmode="decimal" value="${left}"></span><button class="btn" data-act="unexp-cover">Cover it</button></div>
-      <p class="small muted">Lowers Savings now and adds “From savings” to Additional income, so this month’s extra goes back up. Move the money to checking in your bank app — the next import checks it off.</p></div>` : ''}`;
-}
-
 // Imported purchases nobody put in a category yet (they still count as spending).
 function uncatCard(spent) {
   const list = spent.list.filter(p => p.cat === 'uncat' || !catById(p.cat));
@@ -1563,7 +1616,7 @@ function impRow(r) {
       <div class="row between"><span class="grow"><b>${esc(r.name)}</b> <span class="small muted">${D.niceDay(r.date)}</span></span><b>${money(r.amount)}</b></div>
       <div class="small muted">${esc(r.reason)}</div>
       <div class="imp-ctl"><select data-ch="imp-cat" data-i="${r.i}" aria-label="Which bill?"><option value="" ${!r.cat ? 'selected' : ''}>${guess || r.otherGuess ? 'Is it?' : 'What is it?'}</option>${r.otherGuess ? others : ''}<optgroup label="Bills">${ordered.map(b => `<option value="bill:${esc(b.id)}" ${r.cat === `bill:${b.id}` ? 'selected' : ''}>${b === guess ? `Yes — ${esc(b.name)}` : esc(b.name)}</option>`).join('')}</optgroup>${r.otherGuess ? '' : others}<optgroup label="Spending">${H().categories.map(c => `<option value="${esc(c.id)}" ${r.cat === c.id ? 'selected' : ''}>${esc((c.customEmoji ? c.customEmoji + ' ' : '') + c.name)}</option>`).join('')}</optgroup><option value="skip" ${r.cat === 'skip' ? 'selected' : ''}>${guess || r.otherGuess ? 'No — skip it' : 'Skip it — moving money around'}</option></select></div>
-      ${r.cat && !r.cat.startsWith('other:') ? `<label class="small remember"><input type="checkbox" data-ch="imp-remember" data-i="${r.i}" ${r.remember ? 'checked' : ''}> ${picked ? `Always match ${esc(r.name)} to ${esc(picked.name)}` : r.cat === 'skip' ? `Always skip ${esc(r.name)}` : `Always put ${esc(r.name)} in ${esc((catById(r.cat) || {}).name || '')}`}</label>` : ''}
+      ${r.cat && !r.cat.startsWith('other:') ? `<label class="small remember"><input type="checkbox" data-ch="imp-remember" data-i="${r.i}" ${r.remember ? 'checked' : ''}> ${picked ? `Always match ${esc(r.name)} to ${esc(picked.name)} when it’s ${money(Calc.billCharge(S.months[D.ymOf(r.date)], picked, D.ymOf(r.date)))}` : r.cat === 'skip' ? `Always skip ${esc(r.name)}` : `Always put ${esc(r.name)} in ${esc((catById(r.cat) || {}).name || '')}`}</label>` : ''}
     </div>`;
   }
   if (r.payCandidate) {
@@ -1748,8 +1801,9 @@ async function saveImport() {
       purchases.push({ ...base, amount: r.amount, cat: r.cat || 'uncat', tags: [...r.tags] });
     }
     if (r.remember && !r.venmo && !r.splits) {
-      if (r.cat && r.cat !== 'uncat') rules[r.ruleKey] = { action: 'cat', cat: r.cat, tags: [...r.tags], name: r.name };
-      else if (r.tags.length) rules[r.ruleKey] = { action: 'ask', tags: [...r.tags], name: r.name };
+      const match = (rules[r.ruleKey] || {}).match || Imp.brandOf(r.name);
+      if (r.cat && r.cat !== 'uncat') rules[r.ruleKey] = { action: 'cat', cat: r.cat, tags: [...r.tags], name: r.name, match };
+      else if (r.tags.length) rules[r.ruleKey] = { action: 'ask', tags: [...r.tags], name: r.name, match };
     }
   }
   if (purchases.length) await B.savePurchases(purchases);
@@ -2918,7 +2972,8 @@ function viewSettingsSetup() {
       ${Object.entries(h.rules).sort((a, b) => (a[1].name || a[0]).localeCompare(b[1].name || b[0])).map(([k, r]) => `<div class="rule"><div class="edit-row"><span class="grow">${esc(r.name || k)}</span>
         <select data-ch="rule" data-k="${esc(k)}">${h.categories.map(c => `<option value="${esc(c.id)}" ${r.action === 'cat' && r.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="unexp" ${r.action === 'cat' && r.cat === 'unexp' ? 'selected' : ''}>Unexpected</option><option value="ask" ${r.action === 'ask' ? 'selected' : ''}>Ask each time</option>${r.action === 'pay' || payInChecking() ? `<option value="pay" ${r.action === 'pay' ? 'selected' : ''}>Paycheck</option>` : ''}${r.action === 'held' ? (h.helpers || []).map(x => `<option value="held:${esc(x.id)}" ${r.helperId === x.id ? 'selected' : ''}>Share: ${esc(x.name)}</option>`).join('') : ''}${r.action === 'bill' ? (h.bills || []).map(b => `<option value="bill:${esc(b.id)}" ${r.billId === b.id ? 'selected' : ''}>Bill: ${esc(b.name)}</option>`).join('') : ''}<option value="skip" ${r.action === 'skip' ? 'selected' : ''}>Skip</option></select>
         <button class="x small" data-act="rule-del" data-k="${esc(k)}" aria-label="Remove rule">×</button></div>
-        ${r.action === 'cat' || r.action === 'ask' ? `<div class="rule-tags small"><span class="muted">Tags:</span>${(r.tags || []).map(t => `<span class="tag">${esc(t)} <button class="chip-x" data-act="rule-untag" data-k="${esc(k)}" data-v="${esc(t)}" aria-label="Remove tag">×</button></span>`).join('')}
+        ${r.action === 'cat' || r.action === 'ask' ? `<label class="rule-match small"><span class="muted">Matches any store starting with</span><input data-ch="rule-match" data-k="${esc(k)}" value="${esc(r.match || Imp.brandOf(r.name || k))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Store name to match"></label>
+        <div class="rule-tags small"><span class="muted">Tags:</span>${(r.tags || []).map(t => `<span class="tag">${esc(t)} <button class="chip-x" data-act="rule-untag" data-k="${esc(k)}" data-v="${esc(t)}" aria-label="Remove tag">×</button></span>`).join('')}
           <select data-ch="rule-tag" data-k="${esc(k)}" aria-label="Add a tag"><option value="">+ Tag</option>${(h.tags || []).filter(t => !(r.tags || []).includes(t)).map(t => `<option>${esc(t)}</option>`).join('')}<option value="__new">+ New tag…</option></select></div>` : ''}</div>`).join('')}</details>` : ''}
   </section>
   <section class="card"><h2>Savings goals</h2>
@@ -3225,21 +3280,7 @@ const acts = {
       toast(`Moved ${money(amt)} to savings — transfer it in your bank too`);
     }
   },
-  'unexp-open': () => { S.sheet = 'unexp'; openSheet(unexpSheetHtml()); },
-  'unexp-cover': async () => {
-    const amt = round2(Math.abs(num($('#unexp-amt').value) || 0));
-    if (!amt) { toast('Type an amount'); return; }
-    const ym = homeYm();
-    const M = S.months[ym] || {};
-    const names = [...new Set(Calc.spent(S.purchases, ym).list.filter(p => p.cat === 'unexp').map(p => p.store || 'Unexpected'))];
-    const label = names.slice(0, 2).join(', ') + (names.length > 2 ? '…' : '');
-    const backId = newId();
-    closeSheet();
-    await setSavings((Number((H().savings || {}).actual) || 0) - amt, `Covered unexpected: ${label}`, 'cover');
-    await monthList('back', arr => [...arr, { id: backId, name: `From savings: ${label}`, amount: amt, received: false, fromSavings: true }]);
-    await B.setMonthField(ym, ['unexpCovers'], [...(M.unexpCovers || []), { id: newId(), amount: amt, at: Date.now(), backId }]);
-    toast(`Covered ${money(amt)} — move it from savings to checking`);
-  },
+  'unexp-open': () => openUnexp(),
   'unexp-undo': async el => {
     const ym = homeYm();
     const M = S.months[ym] || {};
@@ -3524,11 +3565,20 @@ const acts = {
   cover: el => openCover(el.dataset.cat),
   'cover-fill': el => {
     const C = S.cover;
+    if (el.dataset.id === '_sav') {
+      delete C.amt._sav;
+      const rest = round2(C.need - coverTotal());
+      if (rest > 0.004) C.amt._sav = rest;
+      redrawCover();
+      return;
+    }
     const x = coverCats().find(k => k.id === el.dataset.id);
     if (!x) return;
     delete C.amt[x.id];
-    const rest = round2(C.need - coverTotal());
+    // Unexpected: a category takes over from the savings part first.
+    const rest = round2(C.need - coverTotal() + (C.cat === 'unexp' ? Number(C.amt._sav) || 0 : 0));
     if (rest > 0.004) C.amt[x.id] = round2(Math.min(rest, x.left));
+    coverSavRest();
     redrawCover();
   },
   'cover-save': async () => {
@@ -3536,20 +3586,45 @@ const acts = {
     if (!C || coverBad() || coverTotal() <= 0.004) return;
     const total = coverTotal();
     const ym = homeYm();
+    const M = S.months[ym] || {};
+    const un = C.cat === 'unexp';
     const cats = coverCats();
     const bud = id => (cats.find(x => x.id === id) || {}).budget || 0;
-    const budgets = { [C.cat]: round2(bud(C.cat) + total) };
-    const covers = [...((S.months[ym] || {}).covers || [])];
+    const fromCats = round2(Object.entries(C.amt).filter(([k]) => k !== '_sav').reduce((a, [, v]) => a + (Number(v) || 0), 0));
+    // Unexpected isn't a budget: only the categories it came from change.
+    const budgets = un ? {} : { [C.cat]: round2(bud(C.cat) + total) };
+    const covers = [...(M.covers || [])];
     for (const [id, v] of Object.entries(C.amt)) {
-      if (!(v > 0.004)) continue;
+      if (id === '_sav' || !(v > 0.004)) continue;
       budgets[id] = round2(bud(id) - v);
       covers.push({ id: newId(), to: C.cat, from: id, amount: round2(v), at: Date.now() });
     }
+    const sav = un ? round2(Number(C.amt._sav) || 0) : 0;
     closeSheet();
     S.cover = null;
-    await B.setMonth(ym, { budgets });
-    await B.setMonthField(ym, ['covers'], covers);
-    toast(`Covered ${money(total)} for ${(catById(C.cat) || {}).name || 'that category'}`);
+    if (fromCats > 0.004) {
+      await B.setMonth(ym, { budgets });
+      await B.setMonthField(ym, ['covers'], covers);
+    }
+    // The savings part: lower Savings now, and add "From savings" to Additional income
+    // (the next import checks it off once it's moved to checking).
+    if (sav > 0.004) {
+      const names = [...new Set(Calc.spent(S.purchases, ym).list.filter(p => p.cat === 'unexp').map(p => p.store || 'Unexpected'))];
+      const label = names.slice(0, 2).join(', ') + (names.length > 2 ? '…' : '');
+      const backId = newId();
+      await setSavings((Number((H().savings || {}).actual) || 0) - sav, `Covered unexpected: ${label}`, 'cover');
+      await monthList('back', arr => [...arr, { id: backId, name: `From savings: ${label}`, amount: sav, received: false, fromSavings: true }]);
+      await B.setMonthField(ym, ['unexpCovers'], [...((S.months[ym] || {}).unexpCovers || []), { id: newId(), amount: sav, at: Date.now(), backId }]);
+    }
+    toast(un ? `Covered ${money(total)}${sav > 0.004 ? ' — move the savings part to checking' : ''}` : `Covered ${money(total)} for ${(catById(C.cat) || {}).name || 'that category'}`);
+  },
+  'trim-undo': async el => {
+    const ym = homeYm();
+    const c = coverCats().find(x => x.id === el.dataset.cat);
+    const trim = round2(Number(((S.months[ym] || {}).trims || {})[el.dataset.cat]) || 0);
+    if (!c || !trim) return;
+    await B.setMonth(ym, { budgets: { [c.id]: round2(c.budget + trim) }, trims: { [c.id]: 0 } });
+    toast(`Undid: ${money(trim)} back to ${c.name}`);
   },
   'cover-undo': async el => {
     const ym = homeYm();
@@ -3558,8 +3633,9 @@ const acts = {
     if (!x) return;
     const cats = coverCats();
     const bud = id => (cats.find(k => k.id === id) || {}).budget || 0;
-    const budgets = { [x.to]: round2(bud(x.to) - x.amount) };
+    const budgets = x.to === 'unexp' ? {} : { [x.to]: round2(bud(x.to) - x.amount) };
     if (catById(x.from)) budgets[x.from] = round2(bud(x.from) + x.amount);
+    if (x.to === 'unexp' && S.sheet === 'unexp') closeSheet();
     await B.setMonth(ym, { budgets });
     await B.setMonthField(ym, ['covers'], (M.covers || []).filter(k => k.id !== x.id));
     toast(`Undid: ${money(x.amount)} back to ${(catById(x.from) || {}).name || 'that category'}`);
@@ -3568,7 +3644,7 @@ const acts = {
     const cat = el.dataset.cat;
     const ym = homeYm();
     const c = Calc.checklist(H(), S.months[ym], ym, S.purchases).cats.find(x => x.id === cat);
-    el.outerHTML = `<input class="val-in" data-ch="catbudget" data-cat="${esc(cat)}" inputmode="decimal" value="${c.budget}" placeholder="$" aria-label="${esc(c.name)} budget this month">`;
+    el.outerHTML = `<input class="val-in" data-ch="catbudget" data-cat="${esc(cat)}" inputmode="decimal" value="${catGiven(c, S.months[ym]).shown}" placeholder="$" aria-label="${esc(c.name)} budget this month">`;
     const inp = view.querySelector(`.val-in[data-ch="catbudget"][data-cat="${cat}"]`);
     inp.focus();
     inp.select();
@@ -3904,9 +3980,13 @@ const changes = {
     const v = num(el.value);
     const ym = homeYm();
     const c = Calc.checklist(H(), S.months[ym], ym, S.purchases).cats.find(x => x.id === el.dataset.cat);
-    if (v === null || v === c.budget) { render(); return; }
-    await B.setMonth(ym, { budgets: { [c.id]: v } });
-    toast(`${c.name}: ${D.name(ym)} budget ${money(v)} (${v > c.budget ? '+' : '−'}${money(Math.abs(v - c.budget))})`);
+    const g = catGiven(c, S.months[ym]);
+    if (v === null || Math.abs(v - g.shown) < 0.005) { render(); return; }
+    // Typed the "/" amount: lowering it uses up what was freed first, then the budget.
+    const trim = v < g.shown ? Math.max(0, round2(g.trim + v - g.shown)) : g.trim;
+    const budget = Math.max(0, round2(v - g.given - trim));
+    await B.setMonth(ym, { budgets: { [c.id]: budget }, trims: { [c.id]: trim > 0.004 ? trim : 0 } });
+    toast(`${c.name}: ${D.name(ym)} budget ${money(v)} (${v > g.shown ? '+' : '−'}${money(Math.abs(v - g.shown))})`);
   },
   left: async el => {
     const v = num(el.value);
@@ -3915,7 +3995,11 @@ const changes = {
     const c = Calc.checklist(H(), S.months[ym], ym, S.purchases).cats.find(x => x.id === el.dataset.cat);
     const budget = round2(c.used + v);
     if (budget === c.budget) { render(); return; }
-    await B.setMonth(ym, { budgets: { [c.id]: budget } });
+    // Lowering what's left frees that money up (the "/" budget stays put); raising
+    // it takes back what was freed first.
+    const g = catGiven(c, S.months[ym]);
+    const trim = Math.max(0, round2(g.trim + c.budget - budget));
+    await B.setMonth(ym, { budgets: { [c.id]: budget }, trims: { [c.id]: trim > 0.004 ? trim : 0 } });
     toast(`${c.name}: ${money(v)} left · ${D.name(ym)} budget ${money(budget)} (${budget > c.budget ? '+' : '−'}${money(Math.abs(budget - c.budget))})`);
   },
   inc: async el => {
@@ -3968,6 +4052,16 @@ const changes = {
     rules[el.dataset.k] = v === 'skip' ? { ...old, action: 'skip' } : v === 'ask' ? { ...old, action: 'ask' } : v === 'pay' ? { ...old, action: 'pay' } : v.startsWith('bill:') ? { ...old, action: 'bill', billId: v.slice(5) } : v.startsWith('held:') ? { ...old, action: 'held', helperId: v.slice(5) } : { ...old, action: 'cat', cat: v };
     await B.setH([[['rules'], rules]]);
   },
+  'rule-match': async el => {
+    const rules = { ...(H().rules || {}) };
+    const r = rules[el.dataset.k];
+    const v = Imp.squash(el.value);
+    if (!r) return;
+    if (v.length < 3) { toast('Type at least 3 letters of the store name'); render(); return; }
+    rules[el.dataset.k] = { ...r, match: v };
+    await B.setH([[['rules'], rules]]);
+    toast(`${r.name || 'Rule'}: matches stores starting with “${v}”`);
+  },
   'rule-tag': async el => {
     const v = el.value === '__new' ? await newTag() : el.value;
     el.value = '';
@@ -3977,7 +4071,7 @@ const changes = {
     rules[el.dataset.k] = { ...r, tags: [...(r.tags || []), v] };
     await B.setH([[['rules'], rules]]);
   },
-  cover: el => { if (S.cover) { S.cover.amt[el.dataset.id] = Math.abs(num(el.value) || 0); refreshCoverSum(); } },
+  cover: el => coverInput(el),
   alloc: el => { S.alloc.amt[el.dataset.id] = Math.abs(num(el.value) || 0); redrawAlloc(); },
   'alloc-one': el => {
     if (!el.value) return;
@@ -4026,10 +4120,7 @@ document.addEventListener('input', e => {
     const btn = $('#alloc-save');
     if (btn) { btn.textContent = allocSaveLabel(); btn.disabled = S.alloc.amount < 0 && Math.abs(allocLeft()) > 0.004; }
   }
-  if (e.target.matches('[data-ch="cover"]') && S.cover) {
-    S.cover.amt[e.target.dataset.id] = Math.abs(num(e.target.value) || 0);
-    refreshCoverSum();
-  }
+  if (e.target.matches('[data-ch="cover"]') && S.cover) coverInput(e.target);
   if (e.target.id === 'pq') {
     S.pq = e.target.value.trim();
     refreshSearch();

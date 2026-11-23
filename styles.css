@@ -654,6 +654,10 @@ svg.ci { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; strok
 .unexp-line .unexp-name .small { font-weight: 400; }
 .unexp-line .unexp-amt { white-space: nowrap; flex: none; }
 .rule + .rule { border-top: 1px solid var(--line); }
+.cover-foot { display: flex; flex-direction: column; align-items: stretch; }
+.cover-foot .linkish { text-align: center; align-self: center; }
+.rule-match { display: flex; flex-direction: column; gap: 4px; padding: 0 0 8px; }
+.rule-match input { padding: 6px 10px; font-size: .9rem; }
 .rule-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 0 8px; }
 .rule-tags select { width: auto; padding: 4px 8px; font-size: .85rem; }
 .cover-row-un { display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; }
