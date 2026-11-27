@@ -2168,11 +2168,18 @@ function viewSetup() {
       <div class="stack">${moveChoice(c.excess, d)}</div>`;
   }
   const last = d.pos === d.seq.length - 1;
+  // Planning: Save plan and Save & start are both real buttons. On the month's
+  // last day starting is usually what you want, so that one leads.
+  const lastDay = new Date().getDate() === D.daysIn(D.curYm());
+  const saveBtn = cls => `<button class="btn full ${cls}" data-act="d-plan-save">Save plan</button>`;
+  const startBtn = cls => `<button class="btn full ${cls}" data-act="d-plan-start">Save & start ${D.name(N)} now</button>`;
+  const planFoot = `<div class="stack plan-foot">${lastDay ? startBtn('') + saveBtn('ghost') : saveBtn('') + startBtn('ghost')}
+      <p class="small muted center">Starting now ends ${D.name(R)} early — new purchases count toward ${D.name(N)}.</p></div>`;
   return `<header class="hero small-hero"><h1>${d.mode === 'plan' ? 'Plan' : 'Start'} ${D.name(N)}</h1>${d.redo ? '<div class="hero-sub">Already started — this will redo it</div>' : d.mode === 'plan' ? `<div class="hero-sub">Nothing changes in ${D.name(R)} until you start ${D.name(N)}</div>` : ''}</header>
     ${steps}<section class="card setup">${body}</section>
     <div class="row between">${d.pos > 0 ? '<button class="btn ghost" data-act="d-back">Back</button>' : '<a class="btn ghost" href="#/home" data-act="d-cancel">Cancel</a>'}
-      ${!last ? `<button class="btn" data-act="d-next">Next: ${STEPS[d.seq[d.pos + 1]]}</button>` : d.mode === 'plan' ? '<button class="btn" data-act="d-plan-save">Save plan</button>' : ''}</div>
-    ${last && d.mode === 'plan' ? `<p class="center"><button class="linkish small" data-act="d-plan-start">Save & start ${D.name(N)} now</button></p><p class="small muted center">Starting now ends ${D.name(R)} early — new purchases count toward ${D.name(N)}.</p>` : ''}`;
+      ${!last ? `<button class="btn" data-act="d-next">Next: ${STEPS[d.seq[d.pos + 1]]}</button>` : ''}</div>
+    ${last && d.mode === 'plan' ? planFoot : ''}`;
 }
 
 // A bill not due yet that already came out of checking (drafted early, or set up the night
