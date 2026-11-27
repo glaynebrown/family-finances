@@ -186,6 +186,18 @@ const Calc = (() => {
     return r;
   }
 
+  // Spending from other-expense pots that month: { otherId: $ }.
+  const isPot = cat => typeof cat === 'string' && cat.startsWith('pot:');
+  function spentByPot(purchases, ym) {
+    const out = {};
+    for (const p of purchases) {
+      if (!isPot(p.cat)) continue;
+      const a = allocations(p).find(x => x.ym === ym);
+      if (a) out[p.cat.slice(4)] = round2((out[p.cat.slice(4)] || 0) + a.amount);
+    }
+    return out;
+  }
+
   // A month's budget for a category: what's saved for that month, else what was
   // planned for it on the Year tab, else the normal amount from Settings.
   const budgetFor = (H, M, cat, ym) => {
@@ -228,9 +240,13 @@ const Calc = (() => {
       return { ...b, ...st, amountNow: ours, normal: billNormal(b, ym), charge };
     });
     let otherLeft = 0;
+    // An other expense can be spent from like a little pot (Xmas presents $500):
+    // purchases put in it (cat 'pot:ID') are already out of checking, so only
+    // what's left of it is still set aside. Going over comes out of the extra.
+    const potSpent = spentByPot(purchases, ym);
     for (const o of M.other || []) {
       if (o.paid && (o.paidAt || 0) > at) { est -= Number(o.amount) || 0; since.push({ what: o.name, amount: -o.amount, kind: 'other', id: o.id }); }
-      if (!o.paid) otherLeft += Number(o.amount) || 0;
+      if (!o.paid) otherLeft += Math.max(0, (Number(o.amount) || 0) - (potSpent[o.id] || 0));
     }
     let backIn = 0;
     for (const b of M.back || []) {
@@ -280,7 +296,7 @@ const Calc = (() => {
     // budget, so Savings/Excess is lower until they're sorted (then it comes back).
     const ids = new Set((H.categories || []).map(c => c.id));
     // "Unexpected" (a lab bill, a license renewal) works the same way, but it's sorted -- not a to-do.
-    const uncat = round2(Object.keys(s.cat).filter(k => !ids.has(k) && k !== 'unexp').reduce((a, k) => a + s.cat[k], 0));
+    const uncat = round2(Object.keys(s.cat).filter(k => !ids.has(k) && k !== 'unexp' && !isPot(k)).reduce((a, k) => a + s.cat[k], 0));
     const unexp = round2(s.cat.unexp || 0);
     const excess = round2(est + backIn + owed - heldBack - nextPay - pendingHold - billsLeft - otherLeft - budgetsLeft);
     return {
@@ -412,5 +428,5 @@ const Calc = (() => {
     return { add, extra: round2(left), bal };
   }
 
-  return { earners, extras, extraTotal, usualFor, bucketBalances, splitIntoBuckets, billAmount, billNormal, billCharge, billStatus, allocations, spent, budgetFor, checklist, homeMonth, year, heldFor };
+  return { earners, extras, extraTotal, usualFor, bucketBalances, splitIntoBuckets, billAmount, billNormal, billCharge, billStatus, allocations, spent, spentByPot, isPot, budgetFor, checklist, homeMonth, year, heldFor };
 })();

@@ -579,6 +579,7 @@ button.menu-row { display: flex; }
   --pie-10: #6C7FA0; --pie-11: #D4A07A; --pie-12: #7F8F6A; --pie-13: #8E6F87;
   --pie-none: #B5ADA6;
   --pie-unexp: #C9A04E;
+  --pie-pot: #B07A8F;
 }
 :root[data-theme="dark"] {
   --pie-0: #86A582; --pie-1: #7894AE; --pie-2: #BE8466; --pie-3: #A086A0; --pie-4: #C2A97C;
@@ -586,6 +587,7 @@ button.menu-row { display: flex; }
   --pie-10: #677998; --pie-11: #C59573; --pie-12: #788765; --pie-13: #876A80;
   --pie-none: #6E6761;
   --pie-unexp: #B8934A;
+  --pie-pot: #9C6E80;
 }
 .donut { position: relative; width: min(100%, 300px); aspect-ratio: 1; margin: -14px auto -4px; }
 .donut > svg { display: block; width: 100%; height: 100%; overflow: visible; }
@@ -662,6 +664,10 @@ svg.ci { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; strok
 .note-break { display: flex; justify-content: center; gap: 14px; margin: 28px 0 16px; color: rgba(var(--ink-rgb), .3); font-size: .8rem; line-height: 1; }
 body.has-wall .note-break { width: fit-content; margin-inline: auto; background: var(--card); padding: 6px 14px; border-radius: 10px; color: rgba(var(--ink-rgb), .45); }
 body.has-wall .home-note-add .linkish { background: var(--card); padding: 4px 12px; border-radius: 10px; }
+.check-row .pot-left { flex: none; text-decoration: none; color: rgba(var(--ink-rgb), .6); font-size: .9rem; white-space: nowrap; }
+.check-row .pot-left b { color: var(--ink, inherit); }
+.chip .pot-left { display: inline; margin-left: 6px; color: rgba(var(--ink-rgb), .6); }
+.pot-label { display: block; margin: 10px 0 6px; }
 .plan-item { gap: 8px; }
 .plain-in { border: 0; border-bottom: 1px dashed rgba(var(--ink-rgb), .35); border-radius: 0; background: transparent; padding: 4px 0; font: inherit; color: inherit; min-width: 0; }
 .plain-in:focus { outline: none; border-bottom: 1px solid currentColor; }

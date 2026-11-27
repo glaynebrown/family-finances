@@ -30,7 +30,23 @@ const homeYm = () => Calc.homeMonth(S.months);
 // "Unexpected" isn't a budget, but it shows like a category everywhere (name, icon, color).
 const UNEXP = { id: 'unexp', name: 'Unexpected', icon: 'bolt' };
 // Its icon/color can be changed in Settings → Categories (saved as H.unexpLook).
-const catById = id => (id === 'unexp' ? { ...UNEXP, ...(H().unexpLook || {}) } : (H().categories || []).find(c => c.id === id));
+const catById = id => {
+  if (id === 'unexp') return { ...UNEXP, ...(H().unexpLook || {}) };
+  // An other expense spent from like a pot ("pot:ID"): shows under its own name.
+  if (Calc.isPot(id)) { const o = potById(id.slice(4)); return o ? { id, name: o.name, pot: true, ym: o.ym } : undefined; }
+  return (H().categories || []).find(c => c.id === id);
+};
+// Other expenses can be spent from like little pots (Xmas presents $500): a purchase
+// put in one comes out of that money instead of a budget. Only ones not checked off.
+function potById(oid) {
+  for (const ym in S.months) { const o = ((S.months[ym] || {}).other || []).find(x => x.id === oid); if (o) return { ...o, ym }; }
+  return null;
+}
+function potsFor(ym) {
+  const used = Calc.spentByPot(S.purchases, ym);
+  return ((S.months[ym] || {}).other || []).filter(o => !o.paid)
+    .map(o => ({ ...o, used: used[o.id] || 0, left: round2((Number(o.amount) || 0) - (used[o.id] || 0)) }));
+}
 // Change one category's look (icon, color, emoji) -- or Unexpected's.
 async function patchCat(id, fn) {
   if (id === 'unexp') { await B.setH([[['unexpLook'], fn({ ...(H().unexpLook || {}) })]]); return; }
@@ -600,6 +616,7 @@ function logHtml() {
   <label class="amount"><span>$</span><input id="l-amount" inputmode="decimal" placeholder="0.00" value="${esc(L.amount)}" autocomplete="off"></label>
   ${L.id && L.splitGroup ? `<p class="small muted">Part of a ${money(L.splitTotal)} receipt split across categories.</p>` : ''}
   ${!L.id && L.splits ? logSplitHtml(L) : `<div class="field"><span class="label">Category</span><div class="chips">${H().categories.map(c => chip('l-cat', c.id, L.cat === c.id, catLabel(c, 20))).join('')}${chip('l-cat', 'unexp', L.cat === 'unexp', '⚡ Unexpected')}${chip('l-cat', 'uncat', L.cat === 'uncat' || (L.id && !catById(L.cat)), '❔ Decide later')}</div>
+    ${logPotChips(L, chip)}
     ${L.id ? '' : '<button type="button" class="linkish small" data-act="l-split">Split between categories</button>'}</div>`}
   <div class="field"><span class="label">Store</span><div class="chips">${(H().stores || []).map(s => chip('l-store', s, L.store === s, esc(s))).join('')}
     <button type="button" class="chip add" data-act="l-add" data-kind="stores">+ New</button></div></div>
@@ -609,13 +626,21 @@ function logHtml() {
   <label class="field"><span class="label">Note</span><input id="l-note" placeholder="optional" value="${esc(L.note)}"></label>
   <div class="row end sheet-foot sticky-foot">${L.id ? '<button class="btn ghost danger" data-act="l-del">Delete</button>' : ''}<button class="btn" data-act="l-save">${L.id ? 'Save' : 'Log it'}</button></div>`;
 }
+// That month's other-expense pots (Xmas presents $500), as their own row of chips.
+function logPotChips(L, chip) {
+  const ym = D.ymOf(L.date || D.today());
+  const pots = potsFor(ym);
+  if (Calc.isPot(L.cat) && !pots.some(o => `pot:${o.id}` === L.cat) && catById(L.cat)) pots.push({ id: L.cat.slice(4), name: catById(L.cat).name, left: null });
+  if (!pots.length) return '';
+  return `<span class="label small pot-label">From ${D.name(ym)}’s other expenses</span><div class="chips">${pots.map(o => chip('l-cat', `pot:${o.id}`, L.cat === `pot:${o.id}`, `${catLabel({ id: `pot:${o.id}`, name: o.name }, 20)}${o.left === null ? '' : `<span class="small muted pot-left">${o.left >= 0 ? `${money(o.left)} left` : `over ${money(-o.left)}`}</span>`}`)).join('')}</div>`;
+}
 // One receipt, several categories (Target: diapers for Twins, clothes for Home, groceries).
 // Saved as one purchase per category, tied together so an import matches the whole receipt.
 function logSplitHtml(L) {
   const total = num(L.amount) || 0;
   return `<div class="field"><span class="label">Split between categories</span>
     ${L.splits.map((sp, j) => `<div class="edit-row"><input class="mini" data-ch="l-split-amt" data-j="${j}" inputmode="decimal" value="${sp.amount}" aria-label="Amount">
-      <select data-ch="l-split-cat" data-j="${j}" aria-label="Category">${catOptions(sp.cat)}</select>
+      <select data-ch="l-split-cat" data-j="${j}" aria-label="Category">${catOptions(sp.cat, false, false, D.ymOf(L.date || D.today()))}</select>
       <select class="split-tag" data-ch="l-split-tag" data-j="${j}" aria-label="Tag"><option value="">Tag</option>${(H().tags || []).map(t => `<option ${sp.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="__new">+ New tag…</option></select>
       ${j > 1 ? `<button type="button" class="x small" data-act="l-split-del" data-j="${j}" aria-label="Remove">×</button>` : ''}</div>`).join('')}
     <div class="small">${splitSumHtml({ i: 'log', amount: total, splits: L.splits })} · <button type="button" class="linkish small" data-act="l-split-add">+ another</button> · <button type="button" class="linkish small" data-act="l-split-off">undo split</button></div></div>`;
@@ -633,7 +658,7 @@ async function saveLog() {
   if (!L.cat) { toast('Pick a category'); return; }
   const rec = {
     amount, cat: L.cat, store: L.store || '', tags: L.tags || [], note: (L.note || '').trim(),
-    date: L.date || D.today(), spread: Number(L.spread) || 1,
+    date: L.date || D.today(), spread: Calc.isPot(L.cat) ? 1 : Number(L.spread) || 1,
     by: L.by || me(), byName: L.byName || myName(), t: L.t || Date.now(),
   };
   rec.until = untilOf(rec);
@@ -750,19 +775,39 @@ const doneNote = (n, word) => (S.hideDone && n ? `<p class="small muted done-not
 function listCard(kind, title, items, flag, flagLabel) {
   const adding = S.adding === kind;
   if (!items.length && !adding) return '';
+  // Other expenses spent from like a pot: "$320 left / $500", ✓ once it's used up.
+  const used = kind === 'other' ? Calc.spentByPot(S.purchases, homeYm()) : {};
+  const pot = o => !o[flag] && used[o.id] > 0;
+  const left = o => round2((Number(o.amount) || 0) - (used[o.id] || 0));
+  const done = o => o[flag] || (pot(o) && left(o) <= 0.004);
   return `<section class="card">
     <div class="row between card-head"><h2>${title}</h2>${eyeBtn()}</div>
-    ${items.filter(o => !(S.hideDone && o[flag])).map(o => `<div class="check-row ${o[flag] ? 'done' : ''}">
-      <button class="box ${o[flag] ? 'on' : ''}" data-act="li-toggle" data-kind="${kind}" data-id="${esc(o.id)}" aria-label="${flagLabel}">${o[flag] ? '✓' : ''}</button>
+    ${items.filter(o => !(S.hideDone && done(o))).map(o => `<div class="check-row ${done(o) ? 'done' : ''}">
+      ${pot(o) ? `<button class="box ${done(o) ? 'on' : ''}" data-act="pot-open" data-id="${esc(o.id)}" aria-label="What came out of ${esc(o.name)}">${done(o) ? '✓' : ''}</button>`
+        : `<button class="box ${o[flag] ? 'on' : ''}" data-act="li-toggle" data-kind="${kind}" data-id="${esc(o.id)}" aria-label="${flagLabel}">${o[flag] ? '✓' : ''}</button>`}
       <span class="grow"><button class="item-edit" data-act="li-edit" data-kind="${kind}" data-id="${esc(o.id)}" data-f="name" aria-label="Edit name">${esc(o.name)}</button></span>
-      <button class="val-edit" data-act="li-edit" data-kind="${kind}" data-id="${esc(o.id)}" data-f="amount" aria-label="Edit amount">${money(o.amount)}</button>
+      ${pot(o) ? `<button class="linkish pot-left" data-act="pot-open" data-id="${esc(o.id)}">${left(o) >= 0 ? `<b>${money(left(o))}</b> left` : `over by <b>${money(-left(o))}</b>`}</button><span class="muted small">/</span>` : ''}<button class="val-edit" data-act="li-edit" data-kind="${kind}" data-id="${esc(o.id)}" data-f="amount" aria-label="Edit amount">${money(o.amount)}</button>
       <button class="x small" data-act="li-del" data-kind="${kind}" data-id="${esc(o.id)}" aria-label="Remove">×</button>
     </div>`).join('')}
-    ${doneNote(items.filter(o => o[flag]).length, kind === 'back' ? 'received' : 'paid')}
+    ${doneNote(items.filter(done).length, kind === 'back' ? 'received' : 'paid')}
     ${adding ? `<div class="add-row"><input id="add-${kind}-name" placeholder="${kind === 'back' ? 'What’s coming in' : kind === 'incoming' ? 'Paycheck' : 'What is it'}"><input id="add-${kind}-amt" inputmode="decimal" placeholder="$"><button class="btn small" data-act="li-add" data-kind="${kind}">Add</button></div>
       <button class="linkish small" data-act="li-open" data-kind="">Cancel</button>`
       : `<button class="linkish small add-link" data-act="li-open" data-kind="${kind}">+ Add</button>`}
   </section>`;
+}
+
+// What came out of an other-expense pot this month. Tap one to move it to a category.
+function openPot(oid) {
+  const o = potById(oid);
+  if (!o) return;
+  const list = Calc.spent(S.purchases, o.ym).list.filter(p => p.cat === `pot:${oid}`);
+  const used = round2(list.reduce((a, p) => a + p.part, 0));
+  const left = round2((Number(o.amount) || 0) - used);
+  S.sheet = 'soft';
+  openSheet(`<div class="sheet-head"><h2 class="cat-name">${catBadge(`pot:${oid}`, 30)}${esc(o.name)}</h2><button class="x" data-act="close" aria-label="Close">×</button></div>
+    <div class="cat-spent"><b>${left >= 0 ? `${money(left)} left` : `Over by ${money(-left)}`}</b><span class="small muted">${money(used)} spent of ${money(o.amount)} · ${D.name(o.ym)}${left < 0 ? ' · the extra comes out of Savings/Excess' : ''}</span></div>
+    ${list.map(p => purchaseRow(p)).join('') || '<p class="muted small">Nothing yet.</p>'}
+    <p class="small muted">Tap a purchase to move it to a regular category.</p>`);
 }
 
 // Check/uncheck an item. Re-checking something that was already in before the
@@ -1109,7 +1154,7 @@ const CAT_ICON_MATCH = [
   ['fuel', /⛽|\bgas\b|fuel/iu],
   ['car', /🚗|🚙|car\b|auto|transport|parking|toll/iu],
   ['cake', /🎂|🧁|birthday/iu],
-  ['gift', /🎁|🎄|gift|christmas|holiday/iu],
+  ['gift', /🎁|🎄|gift|christmas|xmas|present|holiday|birthday/iu],
   ['pill', /💊|🩺|🏥|🦷|medic|doctor|health|pharm|dental|copay/iu],
   ['heart', /❤|💕|🙏|⛪|giv(e|ing)|church|tithe|donat|charit/iu],
   ['shield', /🛡|insur/iu],
@@ -1158,6 +1203,7 @@ function catColor(key) {
   const cats = H().categories || [];
   const i = cats.findIndex(c => c.id === key);
   if (key === 'unexp') { const n = (H().unexpLook || {}).color; return Number.isInteger(n) && n >= 0 && n < PIE_ALL ? `var(--pie-${n})` : 'var(--pie-unexp)'; }
+  if (Calc.isPot(key)) return 'var(--pie-pot)';
   if (i < 0) return 'var(--pie-none)';
   const pick = cats[i].color;
   return `var(--pie-${Number.isInteger(pick) && pick >= 0 && pick < PIE_ALL ? pick : i % PIE_N})`;
@@ -1237,6 +1283,7 @@ function viewBreakdown() {
   if (tab === 'cat') {
     items = (H().categories || []).map(c => ({ key: c.id, name: c.name, amt: s.cat[c.id] || 0 }));
     if (s.cat.unexp) items.push({ key: 'unexp', name: 'Unexpected', amt: s.cat.unexp });
+    for (const k in s.cat) if (Calc.isPot(k) && catById(k)) items.push({ key: k, name: catById(k).name, amt: s.cat[k] });
     for (const k in s.cat) if (!catById(k)) items.push({ key: k, name: k === 'uncat' ? 'Uncategorized' : 'Old category', amt: s.cat[k] });
   } else {
     const src = tab === 'store' ? s.store : s.tag;
@@ -1544,13 +1591,22 @@ function matchLogged(rows) {
 }
 const loggedName = x => x.store || (catById(x.cat) || {}).name || 'purchase';
 
-const catOptions = (sel, withSkip, withIncome) => `<option value="" ${!sel ? 'selected' : ''}>Pick a category…</option>`
+const catOptions = (sel, withSkip, withIncome, ym) => `<option value="" ${!sel ? 'selected' : ''}>Pick a category…</option>`
+  + potOptions(sel, ym)
   + (withIncome ? `<option value="income" ${sel === 'income' ? 'selected' : ''}>Additional income (not a refund)</option>` : '')
   + H().categories.map(c => `<option value="${esc(c.id)}" ${sel === c.id ? 'selected' : ''}>${esc((c.customEmoji ? c.customEmoji + ' ' : '') + c.name)}</option>`).join('')
   + `<option value="unexp" ${sel === 'unexp' ? 'selected' : ''}>⚡ Unexpected (from savings/excess)</option>`
   + `<option value="uncat" ${sel === 'uncat' ? 'selected' : ''}>Uncategorized (decide later)</option>`
   + (withSkip ? `<option value="skip" ${sel === 'skip' ? 'selected' : ''}>Skip — don’t count it</option>` : '');
 
+// That month's other-expense pots, at the top of a category list.
+function potOptions(sel, ym) {
+  const pots = ym ? potsFor(ym) : [];
+  // Already picked but checked off since: keep it showing.
+  if (Calc.isPot(sel) && !pots.some(o => `pot:${o.id}` === sel) && catById(sel)) pots.push({ id: sel.slice(4), name: catById(sel).name, left: null });
+  if (!pots.length) return '';
+  return `<optgroup label="From ${D.name(ym)}’s other expenses">${pots.map(o => `<option value="pot:${esc(o.id)}" ${sel === `pot:${o.id}` ? 'selected' : ''}>${esc(o.name)}${o.left === null ? '' : ` · ${o.left >= 0 ? `${money(o.left)} left` : `over by ${money(-o.left)}`}`}</option>`).join('')}</optgroup><optgroup label="Categories">`;
+}
 // Splitting an imported charge: the last split you haven't typed in takes whatever's left.
 function splitFill(r) {
   const free = r.splits.map((sp, j) => j).filter(j => !r.splits[j].touched);
@@ -1569,7 +1625,7 @@ function splitSumHtml(r) {
 // "Always…" checkbox: remember this store's category and/or tags for next time.
 // Starts unchecked, so one-off purchases (Amazon, Target…) don't make a rule.
 function rememberHtml(r) {
-  if (r.venmo || r.splits || r.cat === 'income') return '';
+  if (r.venmo || r.splits || r.cat === 'income' || Calc.isPot(r.cat)) return '';
   if (r.cat === 'skip') return `<label class="small remember"><input type="checkbox" data-ch="imp-remember" data-i="${r.i}" ${r.remember ? 'checked' : ''}> Always skip ${esc(r.name)}</label>`;
   const cat = r.cat && !['skip', 'uncat'].includes(r.cat) ? catById(r.cat) : null;
   if (!cat && !r.tags.length) return '';
@@ -1660,12 +1716,12 @@ function impRow(r) {
   }
   const needs = !r.cat && !r.splits;
   const tagChips = r.tags.map(t => `<span class="tag">${esc(t)} <button class="chip-x" data-act="imp-untag" data-i="${r.i}" data-v="${esc(t)}" aria-label="Remove tag">×</button></span>`).join('');
-  const split = r.splits ? `<div class="splits">${r.splits.map((sp, j) => `<div class="edit-row"><input class="mini" data-ch="imp-split-amt" data-i="${r.i}" data-j="${j}" inputmode="decimal" value="${sp.amount}"><select data-ch="imp-split-cat" data-i="${r.i}" data-j="${j}">${catOptions(sp.cat)}</select><select class="split-tag" data-ch="imp-split-tag" data-i="${r.i}" data-j="${j}" aria-label="Tag"><option value="">Tag</option>${(H().tags || []).map(t => `<option ${sp.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="__new">+ New tag…</option></select>${j ? `<button class="x small" data-act="imp-split-del" data-i="${r.i}" data-j="${j}" aria-label="Remove">×</button>` : ''}</div>`).join('')}
+  const split = r.splits ? `<div class="splits">${r.splits.map((sp, j) => `<div class="edit-row"><input class="mini" data-ch="imp-split-amt" data-i="${r.i}" data-j="${j}" inputmode="decimal" value="${sp.amount}"><select data-ch="imp-split-cat" data-i="${r.i}" data-j="${j}">${catOptions(sp.cat, false, false, D.ymOf(r.date))}</select><select class="split-tag" data-ch="imp-split-tag" data-i="${r.i}" data-j="${j}" aria-label="Tag"><option value="">Tag</option>${(H().tags || []).map(t => `<option ${sp.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="__new">+ New tag…</option></select>${j ? `<button class="x small" data-act="imp-split-del" data-i="${r.i}" data-j="${j}" aria-label="Remove">×</button>` : ''}</div>`).join('')}
       <div class="small">${splitSumHtml(r)} · <button class="linkish small" data-act="imp-split-add" data-i="${r.i}">+ another</button> · <button class="linkish small" data-act="imp-split-off" data-i="${r.i}">undo split</button></div></div>` : '';
   return `<div class="imp-row ${needs ? 'needs' : ''} ${r.cat === 'skip' ? 'skipped' : ''}">
     <div class="row between"><span class="grow"><b>${esc(r.name)}</b> <span class="small muted">${D.niceDay(r.date)}</span></span><b>${r.amount < 0 ? '−' : ''}${money(Math.abs(r.amount))}${r.amount < 0 ? ' <span class="small muted">back</span>' : ''}</b></div>
     <div class="small muted">${esc(r.reason)}${r.which ? ` · new, not one you logged · <button class="linkish small" data-act="imp-which-undo" data-i="${r.i}">undo</button>` : ''}</div>
-    ${r.splits ? split : `<div class="imp-ctl"><select data-ch="imp-cat" data-i="${r.i}" aria-label="Category">${catOptions(r.cat, true, r.amount < 0)}</select>
+    ${r.splits ? split : `<div class="imp-ctl"><select data-ch="imp-cat" data-i="${r.i}" aria-label="Category">${catOptions(r.cat, true, r.amount < 0, D.ymOf(r.date))}</select>
       ${r.cat !== 'skip' && r.cat !== 'income' ? `<select data-ch="imp-tag" data-i="${r.i}" aria-label="Add a tag"><option value="">+ Tag</option>${(H().tags || []).filter(t => !r.tags.includes(t)).map(t => `<option>${esc(t)}</option>`).join('')}<option value="__new">+ New tag…</option></select>
       ${r.amount > 0 ? `<button class="btn ghost small" data-act="imp-split" data-i="${r.i}">Split</button>` : ''}` : ''}</div>`}
     ${tagChips ? `<div class="tags">${tagChips}</div>` : ''}
@@ -1955,7 +2011,10 @@ function startDraft(mode = 'start') {
   const plan = (H().plans || {})[N] || {};
   const d = { ym: N, step: 0, checking: '', mode };
   // Last month's unfinished items only come in when the month actually starts.
-  const carriedOther = () => (mode === 'start' ? (MR.other || []).filter(o => !o.paid).map(o => ({ ...o, id: newId(), carried: true })) : []);
+  // A pot that was partly spent carries over as what's left of it; a used-up one doesn't.
+  const potUsed = Calc.spentByPot(S.purchases, R);
+  const carriedOther = () => (mode === 'start' ? (MR.other || []).filter(o => !o.paid && (Number(o.amount) || 0) - (potUsed[o.id] || 0) > 0.004)
+    .map(o => ({ ...o, amount: round2((Number(o.amount) || 0) - (potUsed[o.id] || 0)), id: newId(), carried: true })) : []);
   const carriedBack = () => (mode === 'start' ? (MR.back || []).filter(b => !b.received).map(b => ({ ...b, carried: true })) : []);
   if (MN && MN.planned && !MN.setup) {
     d.planned = true;
@@ -2324,7 +2383,7 @@ function habitCfg() {
   const tags = hb.tags || (h.tags || []).filter(t => /eating out/i.test(t));
   return { cats, tags, stores: hb.stores || [], goal: Number(hb.goal) || 0, streakGoal: Number(hb.streakGoal) || 0, trackers: hb.trackers || [], order: hb.order || [] };
 }
-const habitCounts = (p, cfg) => (Number(p.amount) || 0) > 0 && p.cat !== 'unexp' && (cfg.cats.includes(p.cat) || (p.tags || []).some(t => cfg.tags.includes(t))
+const habitCounts = (p, cfg) => (Number(p.amount) || 0) > 0 && p.cat !== 'unexp' && !Calc.isPot(p.cat) && (cfg.cats.includes(p.cat) || (p.tags || []).some(t => cfg.tags.includes(t))
   || cfg.stores.some(s => String(p.store || '').toLowerCase().includes(s.toLowerCase())));
 // Days we can't know yet: import-only households, after the last import.
 const habitKnown = day => H().trackMode !== 'import' || ((H().imports || {}).through || '') >= day;
@@ -3408,6 +3467,7 @@ const acts = {
     await monthList(kind, arr => arr.map(o => (o.id === id ? { ...o, [key]: at } : o)));
   },
   'bill-auto': async el => { await B.setMonthField(homeYm(), ['bills', el.dataset.id], B.DEL); },
+  'pot-open': el => openPot(el.dataset.id),
   'li-toggle': async el => {
     const kind = el.dataset.kind;
     const flag = kind === 'back' || kind === 'incoming' ? 'received' : 'paid';
