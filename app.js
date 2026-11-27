@@ -932,7 +932,10 @@ function yearCard(r) {
       ${eline('Expenses', r.expenses, 'expenses')}
       ${(r.other || []).map(o => line(`<span class="muted">Other:</span> ${esc(o.name)}`, o.amount)).join('')}
       ${elev}
-      ${r.past ? '' : `<div class="line"><span>Savings <span class="small muted">${hint}</span></span><b class="${r.savings < 0 ? 'neg' : ''}">${r.savings === null ? '—' : (r.savings > 0 ? '+' : '') + money(r.savings)}</b></div>`}
+      ${r.past ? '' : `<div class="line"><span>Savings <span class="small muted">${hint}</span></span>${['live', 'moved'].includes(r.kind)
+        ? `<b class="${r.savings < 0 ? 'neg' : ''}">${r.savings === null ? '—' : (r.savings > 0 ? '+' : '') + money(r.savings)}</b>`
+        // Upcoming months: tap to type what you'll really put in savings (blank = figure it automatically).
+        : `<button class="val-edit ${r.savings < 0 ? 'neg' : ''}" data-act="inc" data-ym="${r.ym}" data-k="savings" data-v="${r.savings === null ? '' : r.savings}" aria-label="Change what goes to savings in ${D.name(r.ym)}">${r.savings === null ? '—' : (r.savings > 0 ? '+' : '') + money(r.savings)}</button>`}</div>`}
       <div class="line total-line"><span>Savings balance</span><b>${r.balance === null ? '—' : money(r.balance)}</b></div>
       ${p.note ? `<p class="small muted">${esc(p.note)}</p>` : ''}
       <div class="row gap wrap">${elevBtn}<button class="btn ghost small" data-act="plan" data-ym="${r.ym}">Edit ${D.short(r.ym)}</button></div>
@@ -3744,7 +3747,9 @@ const acts = {
   },
   inc: el => {
     const { ym, k } = el.dataset;
-    const cur = ((H().plans || {})[ym] || {})[k];
+    const set = ((H().plans || {})[ym] || {})[k];
+    // Savings that's figured automatically starts from that figure.
+    const cur = (set === undefined || set === null || set === '') && el.dataset.v !== undefined ? el.dataset.v : set;
     el.outerHTML = `<input class="val-in" data-ch="inc" data-ym="${ym}" data-k="${k}" inputmode="decimal" value="${cur === undefined || cur === null ? '' : cur}" placeholder="$">`;
     const inp = view.querySelector(`.val-in[data-ym="${ym}"][data-k="${k}"]`);
     inp.focus();
@@ -4093,7 +4098,7 @@ const changes = {
     const g = catGiven(c, S.months[ym]);
     const trim = Math.max(0, round2(g.trim + c.budget - budget));
     await B.setMonth(ym, { budgets: { [c.id]: budget }, trims: { [c.id]: trim > 0.004 ? trim : 0 } });
-    toast(`${c.name}: ${money(v)} left · ${D.name(ym)} budget ${money(budget)} (${budget > c.budget ? '+' : '−'}${money(Math.abs(budget - c.budget))})`);
+    toast(budget < c.budget ? `${c.name}: ${money(v)} left · ${money(c.budget - budget)} freed up` : `${c.name}: ${money(v)} left (+${money(budget - c.budget)})`);
   },
   inc: async el => {
     const v = num(el.value);
